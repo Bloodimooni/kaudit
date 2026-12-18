@@ -23,10 +23,8 @@ type LoadOptions struct {
 	// Stage keeps only events of this stage ("" keeps all). Audit backends
 	// usually log RequestReceived and ResponseComplete for the same request,
 	// so defaulting to ResponseComplete avoids double counting.
-	Stage        string
-	Sudo         bool   // ssh:// sources: read via sudo
-	SudoPassword string // see SourceOptions.SudoPassword
-	History      int    // see SourceOptions.History
+	Stage string
+	SourceOptions
 }
 
 // LoadFiles reads JSON-lines audit logs. "-" reads stdin. Files ending in .gz
@@ -43,7 +41,7 @@ func LoadFiles(paths []string, opt LoadOptions) (*LoadResult, error) {
 }
 
 func loadOne(path string, opt LoadOptions, res *LoadResult) error {
-	src, err := OpenSource(context.Background(), path, SourceOptions{Sudo: opt.Sudo, SudoPassword: opt.SudoPassword, History: opt.History})
+	src, err := OpenSource(context.Background(), path, opt.SourceOptions)
 	if err != nil {
 		return err
 	}

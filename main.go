@@ -23,17 +23,18 @@ import (
 
 func main() {
 	var (
-		summary = flag.Bool("summary", false, "print histogram and top groups to stdout instead of starting the TUI")
-		top     = flag.Int("top", 25, "number of groups in --summary")
-		groupBy = flag.String("group-by", "similar", "similar|user|resource|verb|namespace|sourceIP|userAgent|status|none")
-		stage   = flag.String("stage", "ResponseComplete", "only keep events of this stage (empty = all stages)")
-		filterS = flag.String("filter", "", "initial filter expression, e.g. 'code:>=400 -verb:watch'")
-		width   = flag.Int("width", 0, "chart width for --summary (default: terminal width or 100)")
-		follow  = flag.Bool("follow", false, "stream new events live (tail -F) from every source")
-		backlog = flag.Int("backlog", 10000, "with --follow: lines of existing log to read first per source (-1 = whole file)")
-		sudo    = flag.Bool("sudo", false, "ssh:// sources: read the remote log via sudo (prompts once for the password if the hosts need one)")
-		history = flag.Int("history", -1, "ssh sources: rotated logs per host to read too (audit-<timestamp>.log[.gz] next to the log); -1 = all, 0 = none")
-		remote  = flag.String("remote-log", audit.DefaultRemoteLog, "log path used for sources given as a bare host or ssh://host")
+		summary    = flag.Bool("summary", false, "print histogram and top groups to stdout instead of starting the TUI")
+		top        = flag.Int("top", 25, "number of groups in --summary")
+		groupBy    = flag.String("group-by", "similar", "similar|user|resource|verb|namespace|sourceIP|userAgent|status|none")
+		stage      = flag.String("stage", "ResponseComplete", "only keep events of this stage (empty = all stages)")
+		filterS    = flag.String("filter", "", "initial filter expression, e.g. 'code:>=400 -verb:watch'")
+		width      = flag.Int("width", 0, "chart width for --summary (default: terminal width or 100)")
+		follow     = flag.Bool("follow", false, "stream new events live (tail -F) from every source")
+		backlog    = flag.Int("backlog", 10000, "with --follow: lines of existing log to read first per source (-1 = whole file)")
+		sudo       = flag.Bool("sudo", false, "ssh:// sources: read the remote log via sudo (prompts once for the password if the hosts need one)")
+		history    = flag.Int("history", -1, "ssh sources: rotated logs per host to read too (audit-<timestamp>.log[.gz] next to the log); -1 = all, 0 = none")
+		kubeconfig = flag.String("kubeconfig", "", "kube:// sources: kubectl configuration file")
+		remote     = flag.String("remote-log", audit.DefaultRemoteLog, "log path used for sources given as a bare host or ssh://host")
 	)
 	flag.BoolVar(follow, "f", false, "shorthand for --follow")
 	flag.Usage = func() {
@@ -62,6 +63,8 @@ func main() {
 	if *sudo {
 		sudoPW = resolveSudo(specs)
 	}
+	sopt := audit.SourceOptions{Sudo: *sudo, SudoPassword: sudoPW, History: *history, Kubeconfig: *kubeconfig}
+	lopt := audit.LoadOptions{Stage: *stage, SourceOptions: sopt}
 	if *follow {
 		if *summary {
 			fail(fmt.Errorf("--summary and --follow cannot be combined"))
@@ -70,20 +73,21 @@ func main() {
 		if *history != 0 && !flagSet("backlog") {
 			bl = -1 // the history ends where the live log starts: read it whole, or there is a gap
 		}
-		runFollow(specs, by, filter, *filterS, audit.LoadOptions{Stage: *stage},
-			audit.SourceOptions{Follow: true, Backlog: bl, Sudo: *sudo, SudoPassword: sudoPW, History: *history})
+		sopt.Follow, sopt.Backlog = true, bl
+		runFollow(specs, by, filter, *filterS, lopt, sopt)
 		return
 	}
 
 	fmt.Fprintf(os.Stderr, "loading %s…\n", strings.Join(specs, ", "))
-	res, err := audit.LoadFiles(specs, audit.LoadOptions{Stage: *stage, Sudo: *sudo, SudoPassword: sudoPW, History: *history})
+	res, err := audit.LoadFiles(specs, lopt)
 	if err != nil {
 		fail(err)
 	}
 	if len(res.Events) == 0 && res.Skipped > 0 {
 		// log has no events of the requested stage; fall back to everything
 		fmt.Fprintf(os.Stderr, "no %s events found, using all stages\n", *stage)
-		res, err = audit.LoadFiles(specs, audit.LoadOptions{Sudo: *sudo, SudoPassword: sudoPW, History: *history})
+		lopt.Stage = ""
+		res, err = audit.LoadFiles(specs, lopt)
 		if err != nil {
 			fail(err)
 		}

@@ -24,7 +24,8 @@ type SourceOptions struct {
 	// History (ssh sources): how many rotated logs next to the log
 	// (audit-2026-11-19T13-36-10.525.log, also .gz) to read before it,
 	// newest ones first in the cut. 0 = none, <0 = all.
-	History int
+	History    int
+	Kubeconfig string
 }
 
 // Source is an open log stream. Close stops it (and kills any child process).
@@ -90,6 +91,9 @@ func OpenSource(ctx context.Context, spec string, opt SourceOptions) (*Source, e
 	}
 	if strings.HasPrefix(spec, "ssh://") {
 		return openSSH(ctx, spec, opt)
+	}
+	if strings.HasPrefix(spec, "kube://") {
+		return openKube(ctx, spec, opt)
 	}
 	if opt.Follow {
 		return run(ctx, spec, nil, "tail", tailArgs(opt, spec)...)

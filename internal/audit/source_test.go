@@ -38,7 +38,7 @@ exec "$@"
 func TestLoadSSH(t *testing.T) {
 	argsFile := fakeSSH(t)
 	log, _ := filepath.Abs("../../testdata/sample.jsonl")
-	res, err := LoadFiles([]string{"ssh://admin@m1:2222" + log}, LoadOptions{Sudo: true})
+	res, err := LoadFiles([]string{"ssh://admin@m1:2222" + log}, LoadOptions{SourceOptions: SourceOptions{Sudo: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestCheckSudoPassword(t *testing.T) {
 		!strings.Contains(err.Error(), "cannot read /no/such/file") {
 		t.Fatalf("missing file: got %v", err)
 	}
-	res, err := LoadFiles([]string{spec}, LoadOptions{Sudo: true, SudoPassword: "s3cret"})
+	res, err := LoadFiles([]string{spec}, LoadOptions{SourceOptions: SourceOptions{Sudo: true, SudoPassword: "s3cret"}})
 	if err != nil || len(res.Events) == 0 {
 		t.Fatalf("load with password: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestHistorySSH(t *testing.T) {
 	spec := "ssh://m1" + filepath.Join(dir, "audit.log")
 
 	for hist, want := range map[int]int{0: 1, -1: 4, 2: 3} {
-		res, err := LoadFiles([]string{spec}, LoadOptions{Sudo: true, History: hist})
+		res, err := LoadFiles([]string{spec}, LoadOptions{SourceOptions: SourceOptions{Sudo: true, History: hist}})
 		if err != nil {
 			t.Fatal(err)
 		}
