@@ -20,7 +20,7 @@ kubectl logs ... | ./kaudit -                     # stdin
 ./kaudit --summary --top 30 audit.log             # non-interactive: histogram + top groups
 ```
 
-### Remote and live sources
+### Files, stdin, and SSH
 
 A source can be a local file, `-` for stdin, `ssh://[user@]host[:port]/path`, or just a host name. A bare host (`[user@]host[:port]`, no `/`, not an existing local file) or an `ssh://host` without a path reads `/var/log/kubernetes/audit/audit.log` on that host; change it with `--remote-log`. Without `user@`, ssh logs in as your local user (or the `User` from `~/.ssh/config`). Several sources are merged into one timeline. `-f` / `--follow` keeps streaming new events into the open UI (`tail -F`, so log rotation is handled):
 
@@ -34,11 +34,32 @@ A source can be a local file, `-` for stdin, `ssh://[user@]host[:port]/path`, or
 - ssh runs with `BatchMode=yes`, so it never prompts for a password. Use keys or an agent. Host aliases from `~/.ssh/config` work.
 - `--sudo` reads the remote log via sudo, because audit logs on the masters are usually root-only. Before the UI starts, kaudit checks sudo and read access on every host. If a host needs a password, it asks once (`sudo password for the remote hosts:`), checks it on all hosts, and passes it to `sudo -S` over the ssh connection. The password never appears in a command line. Hosts with passwordless sudo are never prompted.
 - **History:** for every ssh source kaudit also reads the rotated logs next to the log (`audit-2026-11-19T13-36-10.525.log`, `.gz` too, oldest first), so you can go back in time across rotations. `--history N` reads only the newest N rotated files per host, `--history 0` turns it off. Big rotated logs take a while to load and use memory: limit them when you only need the recent past.
-- `--backlog N` (default 10000): lines of existing log each source reads before following. `-1` reads the whole file. While history is on, the live log is read whole by default, so there is no gap between the rotated files and the live log. Pass `--backlog` to override.
+- `--backlog N` (default 10000): lines of existing log each file or SSH source reads before following. `-1` reads the whole file. While history is on, the live log is read whole by default, so there is no gap between the rotated files and the live log. Pass `--backlog` to override.
 - While streaming, the header shows `● live`. If a source dies (unreachable host, permission denied), the footer shows ssh's error and the other sources keep running.
 - The histogram range grows with new events. Zooming in pins the window.
 
-Flags:
+### OpenObserve
+
+Use `o2s://HOST[:PORT]/ORG/STREAM` for TLS. Supply the Basic Auth username in `KAUDIT_O2_USER` and the path to a password file in `KAUDIT_O2_PASSWORD_FILE`. kaudit reads the password only from that file, which can contain a trailing newline. Keep the file readable only by the account running kaudit. For a private CA, pass `--o2-ca FILE` with its PEM certificate.
+
+```sh
+export KAUDIT_O2_USER='audit-reader'
+export KAUDIT_O2_PASSWORD_FILE="$HOME/.config/kaudit/o2-password"
+./kaudit -f --since 30m o2s://observe.example.org/platform/k8s_audit
+```
+
+The initial search covers the last hour by default. Choose a different lookback with `--since DURATION`, or supply both `--from` and `--to` as RFC3339 timestamps for a fixed window. With `-f`, kaudit loads that window and then polls every 10 seconds, counting each audit ID and stage once per source. Use TLS by default. The explicit `o2://` scheme sends credentials and logs over plain HTTP and is intended for local tests.
+
+### Kubelet through the API server
+
+Use `kube://NODE` to read `/var/log/kubernetes/audit/audit.log` on a control-plane node, or `kube://NODE/PATH` for a file relative to `/var/log`. kaudit runs `kubectl` from PATH using the current context. It respects `KUBECONFIG` and accepts an explicit `--kubeconfig FILE`. The kubelet must serve the log and your identity needs permission to get `nodes/proxy`. This source supports one-shot reads only.
+
+```sh
+./kaudit --summary kube://control-plane-1
+```
+
+### Other flags
+
 - `-f` / `--follow`, `--backlog N`, `--sudo`, `--history N`: see above
 - `--remote-log PATH`: log path for sources given as a bare host, default `/var/log/kubernetes/audit/audit.log`
 - `--group-by similar|user|resource|verb|namespace|sourceIP|userAgent|status|none`
