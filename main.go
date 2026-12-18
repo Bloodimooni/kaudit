@@ -29,16 +29,20 @@ func main() {
 		stage      = flag.String("stage", "ResponseComplete", "only keep events of this stage (empty = all stages)")
 		filterS    = flag.String("filter", "", "initial filter expression, e.g. 'code:>=400 -verb:watch'")
 		width      = flag.Int("width", 0, "chart width for --summary (default: terminal width or 100)")
-		follow     = flag.Bool("follow", false, "stream new events live (tail -F) from every source")
+		follow     = flag.Bool("follow", false, "stream new events live from supported sources")
 		backlog    = flag.Int("backlog", 10000, "with --follow: lines of existing log to read first per source (-1 = whole file)")
 		sudo       = flag.Bool("sudo", false, "ssh:// sources: read the remote log via sudo (prompts once for the password if the hosts need one)")
 		history    = flag.Int("history", -1, "ssh sources: rotated logs per host to read too (audit-<timestamp>.log[.gz] next to the log); -1 = all, 0 = none")
+		since      = flag.Duration("since", time.Hour, "OpenObserve lookback duration")
+		from       = flag.String("from", "", "OpenObserve window start (RFC3339)")
+		to         = flag.String("to", "", "OpenObserve window end (RFC3339)")
+		ca         = flag.String("o2-ca", "", "OpenObserve private CA (PEM file)")
 		kubeconfig = flag.String("kubeconfig", "", "kube:// sources: kubectl configuration file")
 		remote     = flag.String("remote-log", audit.DefaultRemoteLog, "log path used for sources given as a bare host or ssh://host")
 	)
 	flag.BoolVar(follow, "f", false, "shorthand for --follow")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] SOURCE...\n\nSOURCE is a local file (.gz ok), - for stdin, ssh://[user@]host[:port]/path,\nor just a host ([user@]host[:port]), which reads --remote-log over ssh\n\n", filepath.Base(os.Args[0]))
+		fmt.Fprintf(os.Stderr, "usage: %s [flags] SOURCE...\n\nSOURCE is a local file (.gz ok), - for stdin, ssh://[user@]host[:port]/path,\na bare SSH host, o2s://HOST/ORG/STREAM, o2://HOST/ORG/STREAM, or kube://NODE[/PATH]\n\n", filepath.Base(os.Args[0]))
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -48,6 +52,11 @@ func main() {
 	}
 	specs := flag.Args()
 	for i, s := range specs {
+		if audit.IsO2(s) {
+			if err := audit.ValidateO2Spec(s); err != nil {
+				fail(err)
+			}
+		}
 		specs[i] = audit.ResolveSpec(s, *remote)
 	}
 	by, err := audit.ParseGroupBy(*groupBy)
@@ -63,7 +72,12 @@ func main() {
 	if *sudo {
 		sudoPW = resolveSudo(specs)
 	}
-	sopt := audit.SourceOptions{Sudo: *sudo, SudoPassword: sudoPW, History: *history, Kubeconfig: *kubeconfig}
+	window, err := o2Window(*since, flagSet("since"), *from, *to, time.Now())
+	if err != nil {
+		fail(err)
+	}
+	window.CAFile = *ca
+	sopt := audit.SourceOptions{O2: window, Sudo: *sudo, SudoPassword: sudoPW, History: *history, Kubeconfig: *kubeconfig}
 	lopt := audit.LoadOptions{Stage: *stage, SourceOptions: sopt}
 	if *follow {
 		if *summary {
@@ -115,6 +129,30 @@ func main() {
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		fail(err)
 	}
+}
+
+func o2Window(since time.Duration, explicitSince bool, from, to string, now time.Time) (audit.O2Options, error) {
+	if from == "" && to == "" {
+		if since <= 0 {
+			return audit.O2Options{}, fmt.Errorf("--since must be positive")
+		}
+		return audit.O2Options{From: now.Add(-since), To: now}, nil
+	}
+	if explicitSince || from == "" || to == "" {
+		return audit.O2Options{}, fmt.Errorf("use --since or a pair of --from and --to timestamps")
+	}
+	start, err := time.Parse(time.RFC3339, from)
+	if err != nil {
+		return audit.O2Options{}, fmt.Errorf("--from: %w", err)
+	}
+	end, err := time.Parse(time.RFC3339, to)
+	if err != nil {
+		return audit.O2Options{}, fmt.Errorf("--to: %w", err)
+	}
+	if !start.Before(end) {
+		return audit.O2Options{}, fmt.Errorf("--from must precede --to")
+	}
+	return audit.O2Options{From: start, To: end}, nil
 }
 
 func flagSet(name string) (set bool) {

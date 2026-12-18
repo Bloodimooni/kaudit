@@ -26,6 +26,7 @@ type SourceOptions struct {
 	// newest ones first in the cut. 0 = none, <0 = all.
 	History    int
 	Kubeconfig string
+	O2         O2Options
 }
 
 // Source is an open log stream. Close stops it (and kills any child process).
@@ -84,13 +85,20 @@ func ResolveSpec(spec, remoteLog string) string {
 	return "ssh://" + spec + remoteLog
 }
 
-// OpenSource opens "-" (stdin), a local path, or ssh://[user@]host[:port]/path.
+func IsO2(spec string) bool {
+	return strings.HasPrefix(spec, "o2s://") || strings.HasPrefix(spec, "o2://")
+}
+
+// OpenSource opens a log stream for a resolved source spec.
 func OpenSource(ctx context.Context, spec string, opt SourceOptions) (*Source, error) {
 	if spec == "-" {
 		return &Source{Reader: os.Stdin, Name: "stdin", cancel: func() {}, wait: func() error { return nil }}, nil
 	}
 	if strings.HasPrefix(spec, "ssh://") {
 		return openSSH(ctx, spec, opt)
+	}
+	if IsO2(spec) {
+		return openO2(ctx, spec, opt)
 	}
 	if strings.HasPrefix(spec, "kube://") {
 		return openKube(ctx, spec, opt)
